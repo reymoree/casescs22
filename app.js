@@ -285,11 +285,15 @@
       '<a class="market-link" href="' + marketUrl + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">market.csgo.com</a></div>';
   }
 
+  function itemWeight(it) {
+    if (typeof it.weight === 'number') return it.weight;
+    return (RARITY[it.rarity] && RARITY[it.rarity].weight) || 1;
+  }
   function pickWeighted(items) {
-    var total = items.reduce(function (s, it) { return s + (RARITY[it.rarity] && RARITY[it.rarity].weight || 1); }, 0);
+    var total = items.reduce(function (s, it) { return s + itemWeight(it); }, 0);
     var r = Math.random() * total;
     for (var i = 0; i < items.length; i++) {
-      r -= (RARITY[items[i].rarity] && RARITY[items[i].rarity].weight || 1);
+      r -= itemWeight(items[i]);
       if (r <= 0) return items[i];
     }
     return items[items.length - 1];
@@ -524,9 +528,10 @@
     }
     var ch = calcChance(state.upgradeFrom.price, state.upgradeTo.price);
     val.textContent = ch + '%';
-    circle.className = 'chance-circle ' + (ch >= 40 ? 'good' : ch >= 15 ? 'mid' : 'low');
+    circle.className = 'chance-circle wheel-center ' + (ch >= 40 ? 'good' : ch >= 15 ? 'mid' : 'low');
     btn.disabled = false;
     hint.textContent = 'Шанс ' + ch + '% · при проигрыше предмет сгорает';
+    drawUpgradeWheel(ch, 0);
   }
 
   function ensureUpgradeOverlay() {
@@ -555,26 +560,11 @@
     if (idx >= 0) state.user.inventory.splice(idx, 1);
 
     state.isUpgrading = true;
-    var overlay = ensureUpgradeOverlay();
-    var spinner = document.getElementById('upgradeSpinner');
-    var spinnerText = document.getElementById('upgradeSpinnerText');
-    var resultEl = document.getElementById('upgradeAnimResult');
+    document.getElementById('doUpgradeBtn').disabled = true;
+    drawUpgradeWheel(ch, 0);
 
-    spinner.className = 'upgrade-spinner';
-    spinnerText.textContent = Math.round(ch) + '%';
-    resultEl.classList.remove('show');
-    resultEl.innerHTML = '';
-    overlay.classList.add('show');
-
-    var ticks = 0;
-    var tickTimer = setInterval(function () {
-      ticks++;
-      spinnerText.textContent = (Math.random() * 100).toFixed(0) + '%';
-      if (ticks > 12) clearInterval(tickTimer);
-    }, 120);
-
-    setTimeout(function () {
-      clearInterval(tickTimer);
+    spinUpgradeWheel(ch, win, function () {
+      var resultEl = document.getElementById('upgradeResult');
       if (win) {
         var newItem = {
           id: 'inv_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
@@ -588,34 +578,29 @@
           openedAt: Date.now(),
         };
         state.user.inventory.push(newItem);
-        spinner.className = 'upgrade-spinner done-win';
-        spinnerText.textContent = '✓';
-        resultEl.innerHTML = '<div style="color:var(--success);font-weight:700;font-size:1.2rem;margin-bottom:12px">🎉 Успех!</div>' +
-          (toCopy.image ? '<img class="item-img" src="' + toCopy.image + '" alt="" />' : '') +
-          '<div style="font-weight:600">' + esc(toCopy.short || toCopy.name) + '</div>' +
-          '<div class="item-price">' + formatPrice(toCopy.price) + '</div>' +
-          '<button class="btn btn-primary" style="margin-top:16px" id="closeUpgradeAnim">Отлично</button>';
+        resultEl.className = 'upgrade-result win';
+        resultEl.textContent = '🎉 Успех! ' + (toCopy.short || toCopy.name) + ' · ' + formatPrice(toCopy.price);
         toast('Апгрейд успешен!', 'success');
+        pushLiveDrop({
+          user: state.user.login,
+          name: newItem.name,
+          short: newItem.short,
+          price: newItem.price,
+          rarity: newItem.rarity,
+          caseName: 'Апгрейд'
+        });
       } else {
-        spinner.className = 'upgrade-spinner done-lose';
-        spinnerText.textContent = '✗';
-        resultEl.innerHTML = '<div style="color:var(--danger);font-weight:700;font-size:1.2rem;margin-bottom:12px">💔 Неудача</div>' +
-          '<div style="color:var(--muted)">Выпало ' + roll.toFixed(1) + '% при шансе ' + ch + '%</div>' +
-          '<div style="margin-top:8px;color:var(--muted)">Предмет сгорел: ' + esc(fromCopy.short || fromCopy.name) + '</div>' +
-          '<button class="btn btn-ghost" style="margin-top:16px" id="closeUpgradeAnim">Закрыть</button>';
+        resultEl.className = 'upgrade-result lose';
+        resultEl.textContent = '💔 Мимо (' + roll.toFixed(1) + '% / ' + ch + '%). Сгорел: ' + (fromCopy.short || fromCopy.name);
         toast('Апгрейд не удался', 'error');
       }
-      resultEl.classList.add('show');
       persistUser();
       updateBalanceUI();
       resetUpgradeSlots();
       renderUpgradeLists();
       state.isUpgrading = false;
-
-      document.getElementById('closeUpgradeAnim').onclick = function () {
-        overlay.classList.remove('show');
-      };
-    }, 1800);
+      drawUpgradeWheel(0, 0);
+    });
   }
 
   function formatPrice(n) {
@@ -631,6 +616,227 @@
     clearTimeout(el._t);
     el._t = setTimeout(function () { el.classList.remove('show'); }, 2800);
   }
+
+
+
+  // ---------- Live feed ----------
+  var botNames = ['s1mple','ZywOo','donk','m0NESY','NiKo','sh1ro','electroNic','B1T','Ax1Le','Jame','nafany','Hobbit','flamie','Magixx','Chopper'];
+
+  function pushLiveDrop(entry) {
+    var track = document.getElementById('liveFeedTrack');
+    if (!track) return;
+    var el = document.createElement('div');
+    el.className = 'live-drop rarity-' + (entry.rarity || 'blue');
+    el.innerHTML = '<span class="live-drop-user">' + esc(entry.user || 'player') + '</span>' +
+      '<span class="live-drop-name" title="' + esc(entry.name || '') + '">' + esc(entry.short || entry.name || '') + '</span>' +
+      '<span class="live-drop-price">' + formatPrice(entry.price || 0) + '</span>';
+    track.insertBefore(el, track.firstChild);
+    while (track.children.length > 25) track.removeChild(track.lastChild);
+
+    if (state.serverOnline) {
+      api('/api/feed', {
+        method: 'POST',
+        body: JSON.stringify(entry)
+      }).catch(function () {});
+    }
+  }
+
+  function loadFeed() {
+    if (!state.serverOnline) return;
+    api('/api/feed').then(function (data) {
+      var track = document.getElementById('liveFeedTrack');
+      if (!track || !data.items) return;
+      track.innerHTML = '';
+      data.items.slice().reverse().forEach(function (entry) {
+        pushLiveDropLocal(entry);
+      });
+    }).catch(function () {});
+  }
+
+  function pushLiveDropLocal(entry) {
+    var track = document.getElementById('liveFeedTrack');
+    if (!track) return;
+    var el = document.createElement('div');
+    el.className = 'live-drop rarity-' + (entry.rarity || 'blue');
+    el.innerHTML = '<span class="live-drop-user">' + esc(entry.user || 'player') + '</span>' +
+      '<span class="live-drop-name">' + esc(entry.short || entry.name || '') + '</span>' +
+      '<span class="live-drop-price">' + formatPrice(entry.price || 0) + '</span>';
+    track.appendChild(el);
+  }
+
+  function botDropLoop() {
+    try {
+      if (!CASES || !CASES.length) return;
+      var c = CASES[Math.floor(Math.random() * CASES.length)];
+      var won = pickWeighted(c.items);
+      pushLiveDrop({
+        user: botNames[Math.floor(Math.random() * botNames.length)],
+        name: won.name,
+        short: won.short || won.name,
+        price: won.price,
+        rarity: won.rarity,
+        caseName: c.name
+      });
+    } catch (e) {}
+    setTimeout(botDropLoop, 4000 + Math.random() * 6000);
+  }
+
+  // ---------- Multi open ----------
+  function openCaseN(count, fast) {
+    if (state.isOpening) return;
+    if (!state.currentCase) return;
+    if (!state.user) { toast('Войдите, чтобы открывать кейсы', 'error'); showAuthModal(); return; }
+    var totalCost = state.currentCase.price * count;
+    if (state.user.balance < totalCost) {
+      toast('Нужно ' + formatPrice(totalCost), 'error');
+      return;
+    }
+    state.user.balance -= totalCost;
+    persistUser();
+    updateBalanceUI();
+
+    var wins = [];
+    for (var i = 0; i < count; i++) {
+      var won = pickWeighted(state.currentCase.items);
+      var invItem = {
+        id: 'inv_' + Date.now() + '_' + i + '_' + Math.random().toString(36).slice(2, 7),
+        name: won.name,
+        short: won.short || won.name,
+        rarity: won.rarity,
+        price: won.price,
+        volume: won.volume,
+        image: won.image,
+        fromCase: state.currentCase.name,
+        openedAt: Date.now(),
+      };
+      wins.push(invItem);
+      state.user.inventory.push(invItem);
+      pushLiveDrop({
+        user: state.user.login,
+        name: invItem.name,
+        short: invItem.short,
+        price: invItem.price,
+        rarity: invItem.rarity,
+        caseName: state.currentCase.name
+      });
+    }
+    persistUser();
+
+    if (count === 1 && !fast) {
+      // use classic reel for single
+      showMultiResult(wins);
+      return;
+    }
+    showMultiResult(wins);
+  }
+
+  function showMultiResult(wins) {
+    var overlay = document.getElementById('openingOverlay');
+    var resultEl = document.getElementById('openingResult');
+    var reel = document.getElementById('reel');
+    if (reel) reel.innerHTML = '';
+    resultEl.innerHTML = '<div class="multi-results">' + wins.map(function (item) {
+      return '<div class="won-item rarity-' + item.rarity + '" style="border-top:3px solid">' +
+        '<div class="won-name">' + esc(item.short || item.name) + '</div>' +
+        '<div class="won-price">' + formatPrice(item.price) + '</div></div>';
+    }).join('') + '</div><button class="btn btn-primary" id="closeOpening" style="margin-top:16px">Забрать</button>';
+    resultEl.classList.add('show');
+    overlay.classList.add('show');
+    document.getElementById('closeOpening').onclick = function () {
+      overlay.classList.remove('show');
+      resultEl.classList.remove('show');
+      toast('Получено предметов: ' + wins.length, 'success');
+    };
+  }
+
+  // ---------- Upgrade wheel (canvas) ----------
+  function drawUpgradeWheel(chance, rotationDeg) {
+    var canvas = document.getElementById('upgradeWheel');
+    if (!canvas) return;
+    var ctx = canvas.getContext('2d');
+    var size = canvas.width;
+    var cx = size / 2, cy = size / 2, r = size / 2 - 8;
+    ctx.clearRect(0, 0, size, size);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((rotationDeg || 0) * Math.PI / 180);
+
+    var winAngle = (Math.max(0.5, Math.min(chance, 99)) / 100) * Math.PI * 2;
+    // Win arc (green) centered at top for visual, but pointer is at top
+    // Draw lose (red) full circle first
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#3a1520';
+    ctx.fill();
+
+    // Win sector - starts from -90deg (top) going clockwise for 'roll under' style
+    // Actually pointer at top: win zone from -winAngle/2 to +winAngle/2 relative to 0 at right...
+    // Standard: 0 rad = right. Top = -PI/2.
+    // Put win arc centered at top: from -PI/2 - win/2 to -PI/2 + win/2
+    var start = -Math.PI / 2 - winAngle / 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, r, start, start + winAngle);
+    ctx.closePath();
+    ctx.fillStyle = '#1a5c3a';
+    ctx.fill();
+
+    // ticks
+    for (var i = 0; i < 40; i++) {
+      var a = (i / 40) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+      ctx.lineWidth = 1;
+      ctx.moveTo(Math.cos(a) * (r - 12), Math.sin(a) * (r - 12));
+      ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      ctx.stroke();
+    }
+
+    // outer ring
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.strokeStyle = '#2a3040';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function spinUpgradeWheel(chance, win, onDone) {
+    var canvas = document.getElementById('upgradeWheel');
+    if (!canvas) { onDone(); return; }
+    var wrap = canvas.parentElement;
+    // Pointer is at top. Win zone is centered at top of the *drawn* wheel when rotation=0.
+    // When we rotate the wheel clockwise by R degrees, the win zone moves.
+    // Final rotation: if win, land so win zone is under pointer; if lose, land outside.
+    var winAngleDeg = (Math.max(0.5, Math.min(chance, 99)) / 100) * 360;
+    var baseSpins = 4 + Math.floor(Math.random() * 3); // full rotations
+    var finalOffset;
+    if (win) {
+      // random position within win arc (arc is centered at 0 relative offset)
+      finalOffset = (Math.random() - 0.5) * winAngleDeg * 0.85;
+    } else {
+      // outside win arc
+      var loseSpan = 360 - winAngleDeg;
+      finalOffset = winAngleDeg / 2 + 5 + Math.random() * (loseSpan - 10);
+      if (Math.random() < 0.5) finalOffset = -finalOffset;
+    }
+    var totalDeg = baseSpins * 360 + finalOffset;
+
+    wrap.classList.add('spinning');
+    canvas.style.transition = 'none';
+    canvas.style.transform = 'rotate(0deg)';
+    // force reflow
+    void canvas.offsetWidth;
+    canvas.style.transition = 'transform 4.5s cubic-bezier(0.12, 0.8, 0.2, 1)';
+    canvas.style.transform = 'rotate(' + totalDeg + 'deg)';
+
+    setTimeout(function () {
+      wrap.classList.remove('spinning');
+      onDone();
+    }, 4700);
+  }
+
 
   async function init() {
     await checkServer();
@@ -656,8 +862,13 @@
       });
     });
 
-    document.getElementById('openCaseBtn').onclick = function () { openCase(false); };
-    document.getElementById('openFastBtn').onclick = function () { openCase(true); };
+    document.getElementById('openCaseBtn').onclick = function () { openCaseN(1, false); };
+    var btn5 = document.getElementById('openCase5Btn');
+    if (btn5) btn5.onclick = function () { openCaseN(5, true); };
+    document.getElementById('openFastBtn').onclick = function () { openCaseN(1, true); };
+    drawUpgradeWheel(0, 0);
+    loadFeed();
+    setTimeout(botDropLoop, 2000);
     document.getElementById('addBalanceBtn').onclick = addDemoBalance;
     document.getElementById('closeAuth').onclick = hideAuthModal;
     document.getElementById('toggleAuthMode').onclick = function (e) {

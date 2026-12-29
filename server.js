@@ -47,6 +47,15 @@ function makeToken() {
 
 const tokens = Object.create(null);
 
+// Recent drops feed (in-memory, last 50)
+const dropFeed = [];
+const MAX_FEED = 50;
+function pushDrop(entry) {
+  dropFeed.unshift(entry);
+  if (dropFeed.length > MAX_FEED) dropFeed.length = MAX_FEED;
+}
+
+
 function parseBody(req) {
   return new Promise((resolve, reject) => {
     let data = '';
@@ -110,6 +119,27 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
 
   try {
+    
+    if (pathname === '/api/feed' && req.method === 'GET') {
+      return json(res, 200, { items: dropFeed.slice(0, 30) });
+    }
+
+    if (pathname === '/api/feed' && req.method === 'POST') {
+      const body = await parseBody(req);
+      if (body && body.name) {
+        pushDrop({
+          user: String(body.user || 'player').slice(0, 24),
+          name: String(body.name).slice(0, 120),
+          short: String(body.short || body.name).slice(0, 80),
+          price: Number(body.price) || 0,
+          rarity: String(body.rarity || 'blue').slice(0, 16),
+          caseName: String(body.caseName || '').slice(0, 60),
+          ts: Date.now(),
+        });
+      }
+      return json(res, 200, { ok: true });
+    }
+
     if (pathname === '/api/status' && req.method === 'GET') {
       return json(res, 200, { ok: true, server: true, time: Date.now() });
     }

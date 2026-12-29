@@ -39,6 +39,11 @@
     <main class="main">
       <!-- HOME: Cases catalog -->
       <section id="page-home" class="page active">
+        <div class="live-feed" id="liveFeed">
+          <div class="live-feed-label">🔴 LIVE</div>
+          <div class="live-feed-track" id="liveFeedTrack"></div>
+        </div>
+
         <div class="promo-banner">
           <div class="promo-text">
             <h2>Демо-сайт кейсов CS2</h2>
@@ -68,7 +73,8 @@
             <h1 id="caseTitle">Кейс</h1>
             <p class="case-price" id="casePrice">0 ₽</p>
             <div class="open-controls">
-              <button class="btn btn-primary btn-lg" id="openCaseBtn">Открыть кейс</button>
+              <button class="btn btn-primary btn-lg" id="openCaseBtn">Открыть ×1</button>
+              <button class="btn btn-primary btn-lg" id="openCase5Btn">Открыть ×5</button>
               <button class="btn btn-ghost" id="openFastBtn">Быстро ×1</button>
             </div>
             <p class="hint" id="caseHint">Войдите, чтобы сохранять выигрыши в инвентарь</p>
@@ -122,9 +128,13 @@
           </div>
 
           <div class="upgrade-center">
-            <div class="chance-circle" id="chanceCircle">
-              <span id="chanceValue">0%</span>
-              <small>шанс</small>
+            <div class="upgrade-wheel-wrap">
+              <canvas id="upgradeWheel" width="280" height="280"></canvas>
+              <div class="wheel-pointer"></div>
+              <div class="chance-circle wheel-center" id="chanceCircle">
+                <span id="chanceValue">0%</span>
+                <small>шанс</small>
+              </div>
             </div>
             <button class="btn btn-primary btn-lg" id="doUpgradeBtn" disabled>Апгрейд</button>
             <p class="hint" id="upgradeHint">Выберите оба предмета</p>
